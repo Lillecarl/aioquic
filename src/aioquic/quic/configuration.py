@@ -53,6 +53,18 @@ class QuicConfiguration:
     Whether this is the client side of the QUIC connection.
     """
 
+    manual_stream_flow_control: bool = False
+    """
+    Whether the application decides when received stream data is consumed.
+
+    By default a stream's flow control credit is returned as soon as its data
+    is delivered in a :class:`~aioquic.quic.events.StreamDataReceived` event.
+    When this is set, credit is only returned for data the application passes to
+    :meth:`~aioquic.quic.connection.QuicConnection.consume_stream_data`, and the
+    stream's window keeps its configured size, so a stream which is not read
+    holds at most `max_stream_data` bytes. Connection-wide credit is unchanged.
+    """
+
     max_data: int = 1048576
     """
     Connection-wide flow control window.

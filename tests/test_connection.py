@@ -9085,6 +9085,77 @@ class QuicConnectionTest(QuicConnectionTestCase):
             self.assertEqual(stream.max_stream_data_local, 2621441)
             self.assertEqual(stream.max_stream_data_local_sent, 2621441)
 
+    def test_send_max_stream_data_manual_flow_control(self) -> None:
+        """
+        With manual stream flow control, MAX_STREAM_DATA follows the data the
+        application consumed, and the window keeps its configured size.
+        """
+        with client_and_server(
+            client_options={"manual_stream_flow_control": True, "max_stream_data": 1000}
+        ) as (client, server):
+            # The client opens bidirectional stream 0.
+            client.send_stream_data(0, b"hello")
+            self.assertEqual(roundtrip(client, server), (1, 1))
+            stream = client._streams[0]
+
+            # The server sends more than the client's limit. The client delivers
+            # data up to its limit, but does not raise the limit.
+            server.send_stream_data(0, b"Z" * 1200)
+            roundtrip_until_done(server, client)
+            self.assertEqual(stream.receiver.starting_offset(), 1000)
+            self.assertEqual(stream.max_stream_data_local, 1000)
+            self.assertEqual(server._streams[0].max_stream_data_remote, 1000)
+
+            # The client consumes less than half its window: the limit stays.
+            client.consume_stream_data(0, 400)
+            roundtrip_until_done(client, server)
+            self.assertEqual(stream.max_stream_data_local, 1000)
+
+            # The client consumes past half its window: the limit is raised by the
+            # same window, and the server sends the rest.
+            client.consume_stream_data(0, 200)
+            roundtrip_until_done(client, server)
+            self.assertEqual(stream.max_stream_data_local, 1600)
+            self.assertEqual(stream.max_stream_data_local_window, 1000)
+            self.assertEqual(server._streams[0].max_stream_data_remote, 1600)
+            roundtrip_until_done(server, client)
+            self.assertEqual(stream.receiver.starting_offset(), 1200)
+
+    def test_consume_stream_data_errors(self) -> None:
+        with client_and_server(
+            client_options={"manual_stream_flow_control": True},
+            server_options={"manual_stream_flow_control": True},
+        ) as (client, server):
+            # The client opens bidirectional stream 0, the server replies.
+            client.send_stream_data(0, b"hello")
+            roundtrip_until_done(client, server)
+            server.send_stream_data(0, b"world")
+            roundtrip_until_done(server, client)
+
+            # Only delivered data can be consumed.
+            with self.assertRaises(ValueError):
+                client.consume_stream_data(0, 6)
+            with self.assertRaises(ValueError):
+                client.consume_stream_data(0, -1)
+            client.consume_stream_data(0, 5)
+            with self.assertRaises(ValueError):
+                client.consume_stream_data(0, 1)
+
+            # A stream which was not opened cannot be consumed.
+            with self.assertRaises(StreamStateError) as cm:
+                client.consume_stream_data(4, 1)
+            self.assertEqual(
+                str(cm.exception), "Cannot consume data on an unknown stream"
+            )
+
+            # Both sides end the stream, which is discarded: consuming does nothing.
+            client.send_stream_data(0, b"", end_stream=True)
+            server.send_stream_data(0, b"", end_stream=True)
+            roundtrip_until_done(client, server)
+            roundtrip_until_done(server, client)
+            self.assertNotIn(0, client._streams)
+            client.consume_stream_data(0, 1)
+
     def test_send_max_stream_data_window_limit(self) -> None:
         """
         A stream's flow control window doubles each time MAX_STREAM_DATA is raised,

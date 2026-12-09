@@ -2700,6 +2700,58 @@ class H3ConnectionTest(TestCase):
             h3_client = H3Connection(quic_client)
             self.assertIs(h3_client.quic_connection, quic_client)
 
+    def test_request_manual_flow_control(self) -> None:
+        """
+        With manual stream flow control, HTTP/3 consumes frame headers and header
+        blocks, and the application consumes the payload of DATA frames.
+        """
+        options = {**QUIC_CONFIGURATION_OPTIONS, "manual_stream_flow_control": True}
+        for split in (False, True):
+            with (
+                self.subTest(split=split),
+                h3_client_and_server(options) as (
+                    quic_client,
+                    quic_server,
+                ),
+            ):
+                h3_client = H3Connection(quic_client)
+                h3_server = H3Connection(quic_server)
+
+                # Client sends a request with two DATA frames.
+                stream_id = quic_client.get_next_available_stream_id()
+                h3_client.send_headers(
+                    stream_id=stream_id,
+                    headers=[
+                        (b":method", b"POST"),
+                        (b":scheme", b"https"),
+                        (b":authority", b"localhost"),
+                        (b":path", b"/"),
+                    ],
+                )
+                h3_client.send_data(
+                    stream_id=stream_id, data=b"hello", end_stream=False
+                )
+                h3_client.send_data(
+                    stream_id=stream_id, data=b"world", end_stream=False
+                )
+                events = h3_transfer(quic_client, h3_server, split=split)
+                payload = sum(
+                    len(event.data)
+                    for event in events
+                    if isinstance(event, DataReceived)
+                )
+                self.assertEqual(payload, 10)
+
+                # HTTP/3 consumed everything but the payload.
+                receiver = quic_server._streams[stream_id].receiver
+                self.assertEqual(
+                    receiver.consumed_offset, receiver.starting_offset() - payload
+                )
+
+                # The application consumes the payload.
+                quic_server.consume_stream_data(stream_id, payload)
+                self.assertEqual(receiver.consumed_offset, receiver.starting_offset())
+
     def test_request(self) -> None:
         with h3_client_and_server() as (quic_client, quic_server):
             h3_client = H3Connection(quic_client)

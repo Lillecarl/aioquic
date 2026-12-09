@@ -673,6 +673,41 @@ class QuicConnection:
             self._version = self._configuration.supported_versions[0]
         self._connect(now=now)
 
+    def consume_stream_data(self, stream_id: int, length: int) -> None:
+        """
+        Mark received data on a stream as consumed, which returns its flow control
+        credit to the peer.
+
+        This is only needed if
+        :attr:`~aioquic.quic.configuration.QuicConfiguration.manual_stream_flow_control`
+        is set. Data counts in the order it was delivered. This method has no
+        effect once the stream has finished and its state has been discarded.
+
+        .. aioquic_transmit::
+
+        :param stream_id: The stream's ID.
+        :param length: The number of bytes to mark as consumed.
+        :raises ~aioquic.quic.exceptions.OutOfRangeError:
+            If the stream ID is out of range.
+        :raises ~aioquic.quic.exceptions.StreamStateError:
+            If the stream has not been opened yet.
+        :raises ValueError:
+            If more data would be consumed than was delivered.
+        """
+        validate_stream_id(stream_id)
+
+        stream = self._streams.get(stream_id, None)
+        if stream is None:
+            if self._stream_is_discarded(stream_id):
+                # The stream finished, so the peer needs no more credit.
+                return
+            raise StreamStateError("Cannot consume data on an unknown stream")
+
+        receiver = stream.receiver
+        if length < 0 or receiver.consumed_offset + length > receiver.starting_offset():
+            raise ValueError("Cannot consume more data than was delivered")
+        receiver.consumed_offset += length
+
     def datagrams_to_send(self, now: float) -> list[tuple[bytes, NetworkAddress]]:
         """
         Return a list of `(data, addr)` tuples of datagrams which need to be
@@ -4852,17 +4887,24 @@ class QuicConnection:
             return
 
         # Credit follows the data delivered to the application, not the highest
-        # offset received (RFC 9000 section 4.1).
-        consumed = stream.receiver.starting_offset()
+        # offset received (RFC 9000 section 4.1). With manual flow control, it
+        # follows the data the application consumed, and the window keeps its size
+        # so that it bounds what the application buffers.
+        manual = self._configuration.manual_stream_flow_control
+        if manual:
+            consumed = stream.receiver.consumed_offset
+        else:
+            consumed = stream.receiver.starting_offset()
         if (
             stream.max_stream_data_local
             and (stream.max_stream_data_local - consumed) * 2
             < stream.max_stream_data_local_window
         ):
-            stream.max_stream_data_local_window = min(
-                stream.max_stream_data_local_window * 2,
-                self._configuration.max_stream_data * MAX_WINDOW_GROWTH,
-            )
+            if not manual:
+                stream.max_stream_data_local_window = min(
+                    stream.max_stream_data_local_window * 2,
+                    self._configuration.max_stream_data * MAX_WINDOW_GROWTH,
+                )
             stream.max_stream_data_local = (
                 consumed + stream.max_stream_data_local_window
             )

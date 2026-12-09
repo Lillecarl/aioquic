@@ -443,6 +443,11 @@ class H3Stream:
         self.stream_type: int | None = None
         self.expected_content_length: int | None = None
         self.content_length: int = 0
+        # For manual stream flow control: the bytes QUIC delivered, those handed
+        # to the application as payload, and those HTTP/3 consumed itself.
+        self.bytes_received = 0
+        self.payload_delivered = 0
+        self.overhead_consumed = 0
 
     def is_ended(self) -> bool:
         return self.sending_ended and self.receiving_ended
@@ -1563,6 +1568,7 @@ class H3Connection:
                 not self._quic.can_send_stream_data(stream_id)
             )
             self._stream[stream_id] = stream
+        stream.bytes_received += len(event.data)
         if stream_is_unidirectional(stream_id):
             http_events = self._receive_stream_data_uni(
                 stream, event.data, event.end_stream
@@ -1571,8 +1577,32 @@ class H3Connection:
             http_events = self._receive_request_data(
                 stream, event.data, event.end_stream
             )
+        if self._quic.configuration.manual_stream_flow_control:
+            self._consume_overhead(stream, http_events)
         self._store_or_discard_stream(stream)
         return http_events
+
+    def _consume_overhead(self, stream: H3Stream, http_events: list[H3Event]) -> None:
+        """
+        With manual stream flow control, consume the bytes HTTP/3 processed and
+        did not hand to the application: frame headers, headers and discarded data.
+        The application consumes the payload of the data events itself.
+        """
+        for http_event in http_events:
+            if (
+                isinstance(http_event, (DataReceived, WebTransportStreamDataReceived))
+                and http_event.stream_id == stream.stream_id
+            ):
+                stream.payload_delivered += len(http_event.data)
+        overhead = (
+            stream.bytes_received
+            - len(stream.buffer)
+            - stream.payload_delivered
+            - stream.overhead_consumed
+        )
+        if overhead > 0:
+            stream.overhead_consumed += overhead
+            self._quic.consume_stream_data(stream.stream_id, overhead)
 
     def _receive_request_data(
         self, stream: H3Stream, data: bytes, stream_ended: bool

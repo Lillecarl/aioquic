@@ -159,6 +159,51 @@ class WebTransportTest(TestCase):
             # Client opens the stream, server replies.
             self._check_bidirectional_stream(h3_client, h3_server, session_id)
 
+    def test_bidirectional_stream_manual_flow_control(self) -> None:
+        """
+        With manual stream flow control, HTTP/3 consumes the bytes it does not
+        hand to the application, and the application consumes the payload.
+        """
+        options = {**QUIC_CONFIGURATION_OPTIONS, "manual_stream_flow_control": True}
+        for split in (False, True):
+            with (
+                self.subTest(split=split),
+                h3_client_and_server(options) as (
+                    quic_client,
+                    quic_server,
+                ),
+            ):
+                h3_client = H3Connection(quic_client, enable_webtransport=True)
+                h3_server = H3Connection(quic_server, enable_webtransport=True)
+
+                # Create session.
+                session_id = self._make_session(h3_client, h3_server)
+
+                # Client opens a stream and sends data.
+                stream_id = h3_client.create_webtransport_stream(session_id)
+                quic_client.send_stream_data(stream_id, b"foo")
+                events = h3_transfer(quic_client, h3_server, split=split)
+                payload = sum(
+                    len(event.data)
+                    for event in events
+                    if isinstance(event, WebTransportStreamDataReceived)
+                )
+                self.assertEqual(payload, 3)
+
+                # HTTP/3 consumed the stream's preamble, but not the payload.
+                receiver = quic_server._streams[stream_id].receiver
+                self.assertEqual(
+                    receiver.consumed_offset, receiver.starting_offset() - payload
+                )
+
+                # The application consumes the payload.
+                quic_server.consume_stream_data(stream_id, payload)
+                self.assertEqual(receiver.consumed_offset, receiver.starting_offset())
+
+                # The session's stream carries headers only: HTTP/3 consumed it all.
+                session = quic_server._streams[session_id].receiver
+                self.assertEqual(session.consumed_offset, session.starting_offset())
+
     def test_bidirectional_stream_acceptor_receives_reset(self) -> None:
         """
         When the peer resets its half of a stream it opened, HTTP/3 releases the

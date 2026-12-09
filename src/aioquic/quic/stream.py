@@ -37,6 +37,7 @@ class QuicStreamReceiver:
     """
 
     def __init__(self, stream_id: int | None, readable: bool) -> None:
+        self.consumed_offset = 0  # the data the application has consumed
         self.highest_offset = 0  # the highest offset ever seen
         self.is_finished = not readable
         self.stop_pending = False
