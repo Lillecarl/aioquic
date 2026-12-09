@@ -300,6 +300,17 @@ class QuicStreamSender:
             return self._buffer_stop
 
     @property
+    def unsent_size(self) -> int:
+        """
+        The number of bytes written which were never sent.
+
+        Data lost in transit and waiting to be sent again does not count.
+        """
+        if self._reset_error_code is not None:
+            return 0
+        return self._buffer_stop - self.highest_offset
+
+    @property
     def reset_final_size(self) -> int:
         """
         The final size for the next RESET_STREAM or RESET_STREAM_AT frame.

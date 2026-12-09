@@ -9156,6 +9156,35 @@ class QuicConnectionTest(QuicConnectionTestCase):
             self.assertNotIn(0, client._streams)
             client.consume_stream_data(0, 1)
 
+    def test_get_stream_send_backlog(self) -> None:
+        """
+        The backlog is the data written but never sent, which flow control holds.
+        """
+        with client_and_server(
+            server_options={"manual_stream_flow_control": True, "max_stream_data": 1000}
+        ) as (client, server):
+            self.assertEqual(client.get_stream_send_backlog(0), 0)
+
+            # Writing grows the backlog; sending within the peer's limit shrinks it.
+            client.send_stream_data(0, b"Z" * 1200)
+            self.assertEqual(client.get_stream_send_backlog(0), 1200)
+            roundtrip_until_done(client, server)
+            self.assertEqual(client.get_stream_send_backlog(0), 200)
+
+            # The server consumes the data: the client sends the rest.
+            server.consume_stream_data(0, 1000)
+            roundtrip_until_done(server, client)
+            roundtrip_until_done(client, server)
+            self.assertEqual(client.get_stream_send_backlog(0), 0)
+
+            # A reset stream holds nothing back.
+            client.send_stream_data(4, b"Z" * 2000)
+            client.reset_stream(4, QuicErrorCode.NO_ERROR)
+            self.assertEqual(client.get_stream_send_backlog(4), 0)
+
+            with self.assertRaises(OutOfRangeError):
+                client.get_stream_send_backlog(-1)
+
     def test_send_max_stream_data_window_limit(self) -> None:
         """
         A stream's flow control window doubles each time MAX_STREAM_DATA is raised,

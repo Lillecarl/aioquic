@@ -872,6 +872,25 @@ class QuicConnection:
         else:
             return self._local_next_stream_id_bidi
 
+    def get_stream_send_backlog(self, stream_id: int) -> int:
+        """
+        Return the number of bytes written to a stream which were never sent.
+
+        :meth:`send_stream_data` buffers data without limit, while flow control
+        and congestion control hold it back. An application which writes more
+        only once the backlog shrinks keeps the buffer bounded.
+
+        :param stream_id: The stream's ID.
+        :raises ~aioquic.quic.exceptions.OutOfRangeError:
+            If the stream ID is out of range.
+        """
+        validate_stream_id(stream_id)
+
+        stream = self._streams.get(stream_id, None)
+        if stream is None:
+            return 0
+        return stream.sender.unsent_size
+
     def get_peer_address(self) -> NetworkAddress | None:
         """
         Return the peer address to which datagrams are currently sent, or `None`
