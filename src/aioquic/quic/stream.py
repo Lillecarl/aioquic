@@ -311,6 +311,21 @@ class QuicStreamSender:
         return self._buffer_stop - self.highest_offset
 
     @property
+    def is_acknowledged(self) -> bool:
+        """
+        Whether the peer acknowledged everything written so far: the data, and
+        the FIN once it is written.
+
+        After a reset, whether the reset and the data it keeps reliable were
+        acknowledged.
+        """
+        if self._reset_error_code is not None:
+            return self.is_finished
+        return self._buffer_start == self._buffer_stop and (
+            self._buffer_fin is None or self._acked_fin
+        )
+
+    @property
     def reset_final_size(self) -> int:
         """
         The final size for the next RESET_STREAM or RESET_STREAM_AT frame.

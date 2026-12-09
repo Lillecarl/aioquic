@@ -9185,6 +9185,35 @@ class QuicConnectionTest(QuicConnectionTestCase):
             with self.assertRaises(OutOfRangeError):
                 client.get_stream_send_backlog(-1)
 
+    def test_is_stream_send_acknowledged(self) -> None:
+        """
+        A stream's sending is acknowledged once the peer acknowledged its data,
+        and its FIN or its reset.
+        """
+        with client_and_server() as (client, server):
+            self.assertTrue(client.is_stream_send_acknowledged(0))
+
+            client.send_stream_data(0, b"Z" * 100)
+            self.assertFalse(client.is_stream_send_acknowledged(0))
+            roundtrip_until_done(client, server)
+            self.assertTrue(client.is_stream_send_acknowledged(0))
+
+            # The FIN counts too.
+            client.send_stream_data(0, b"", end_stream=True)
+            self.assertFalse(client.is_stream_send_acknowledged(0))
+            roundtrip_until_done(client, server)
+            self.assertTrue(client.is_stream_send_acknowledged(0))
+
+            # A reset counts once the peer acknowledged it.
+            client.send_stream_data(4, b"Z" * 100)
+            client.reset_stream(4, QuicErrorCode.NO_ERROR)
+            self.assertFalse(client.is_stream_send_acknowledged(4))
+            roundtrip_until_done(client, server)
+            self.assertTrue(client.is_stream_send_acknowledged(4))
+
+            with self.assertRaises(OutOfRangeError):
+                client.is_stream_send_acknowledged(-1)
+
     def test_send_max_stream_data_window_limit(self) -> None:
         """
         A stream's flow control window doubles each time MAX_STREAM_DATA is raised,

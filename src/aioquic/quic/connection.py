@@ -891,6 +891,24 @@ class QuicConnection:
             return 0
         return stream.sender.unsent_size
 
+    def is_stream_send_acknowledged(self, stream_id: int) -> bool:
+        """
+        Return whether the peer acknowledged everything written to a stream:
+        its data, and its FIN once written.
+
+        An application which closes the connection once this holds for each
+        stream it wrote knows that the peer received the data.
+
+        :param stream_id: The stream's ID.
+        :raises ~aioquic.quic.exceptions.OutOfRangeError:
+            If the stream ID is out of range.
+        """
+        validate_stream_id(stream_id)
+
+        # A stream is discarded only once both of its parts are finished.
+        stream = self._streams.get(stream_id, None)
+        return stream is None or stream.sender.is_acknowledged
+
     def get_peer_address(self) -> NetworkAddress | None:
         """
         Return the peer address to which datagrams are currently sent, or `None`
