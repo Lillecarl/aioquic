@@ -206,8 +206,8 @@ class WebTransportTest(TestCase):
 
     def test_bidirectional_stream_acceptor_receives_reset(self) -> None:
         """
-        When the peer resets its half of a stream it opened, HTTP/3 releases the
-        stream and leaves our sending half alone.
+        When the peer resets its half of a stream it opened, HTTP/3 reports it,
+        releases the stream and leaves our sending half alone.
         """
         with h3_client_and_server(QUIC_CONFIGURATION_OPTIONS) as (
             quic_client,
@@ -227,7 +227,10 @@ class WebTransportTest(TestCase):
 
             # Client resets its half of the stream.
             quic_client.reset_stream(stream_id, error_code=0)
-            self.assertEqual(h3_transfer(quic_client, h3_server), [])
+            self.assertEqual(
+                h3_transfer(quic_client, h3_server),
+                [ResetReceived(error_code=0, stream_id=stream_id)],
+            )
 
             # The stream is no longer tracked, the server's sending part is left
             # open.
@@ -258,8 +261,8 @@ class WebTransportTest(TestCase):
 
     def test_bidirectional_stream_opener_receives_reset(self) -> None:
         """
-        When the peer resets its half of a stream we opened, HTTP/3 releases the
-        stream and leaves our sending half alone.
+        When the peer resets its half of a stream we opened, HTTP/3 reports it,
+        releases the stream and leaves our sending half alone.
         """
         with h3_client_and_server(QUIC_CONFIGURATION_OPTIONS) as (
             quic_client,
@@ -279,7 +282,10 @@ class WebTransportTest(TestCase):
 
             # Server resets its half of the stream.
             quic_server.reset_stream(stream_id, error_code=0)
-            self.assertEqual(h3_transfer(quic_server, h3_client), [])
+            self.assertEqual(
+                h3_transfer(quic_server, h3_client),
+                [ResetReceived(error_code=0, stream_id=stream_id)],
+            )
 
             # The stream is no longer tracked, the client's sending part is left
             # open.
@@ -288,8 +294,8 @@ class WebTransportTest(TestCase):
 
     def test_bidirectional_stream_opener_receives_stop_sending(self) -> None:
         """
-        When the peer stops our half of a stream we opened, HTTP/3 keeps the
-        stream until the peer's half ends, so the reply is still payload.
+        When the peer stops our half of a stream we opened, HTTP/3 reports it and
+        keeps the stream until the peer's half ends, so the reply is still payload.
         """
         with h3_client_and_server(QUIC_CONFIGURATION_OPTIONS) as (
             quic_client,
@@ -308,7 +314,10 @@ class WebTransportTest(TestCase):
 
             # Server sends STOP_SENDING for the client's half of the stream.
             quic_server.stop_stream(stream_id, error_code=0)
-            self.assertEqual(h3_transfer(quic_server, h3_client), [])
+            self.assertEqual(
+                h3_transfer(quic_server, h3_client),
+                [StopReceived(error_code=0, stream_id=stream_id)],
+            )
             self.assertIn(stream_id, h3_client._stream)
 
             # Server replies and ends its half.
@@ -736,7 +745,7 @@ class WebTransportTest(TestCase):
     def test_session_reset_and_stop_received(self) -> None:
         """
         The application is told when the peer resets or stops the CONNECT stream
-        of a session, but not one of the session's data streams.
+        of a session, or one of the session's data streams.
         """
         with h3_client_and_server(QUIC_CONFIGURATION_OPTIONS) as (
             quic_client,
@@ -756,7 +765,17 @@ class WebTransportTest(TestCase):
             # Client stops and resets the data stream.
             quic_client.stop_stream(stream_id, ErrorCode.H3_REQUEST_CANCELLED)
             quic_client.reset_stream(stream_id, ErrorCode.H3_REQUEST_CANCELLED)
-            self.assertEqual(h3_transfer(quic_client, h3_server), [])
+            self.assertEqual(
+                h3_transfer(quic_client, h3_server),
+                [
+                    StopReceived(
+                        error_code=ErrorCode.H3_REQUEST_CANCELLED, stream_id=stream_id
+                    ),
+                    ResetReceived(
+                        error_code=ErrorCode.H3_REQUEST_CANCELLED, stream_id=stream_id
+                    ),
+                ],
+            )
 
             # Client stops and resets the CONNECT stream.
             quic_client.stop_stream(session_id, ErrorCode.H3_REQUEST_CANCELLED)
@@ -904,7 +923,10 @@ class WebTransportTest(TestCase):
 
             # Client resets the stream.
             quic_client.reset_stream(stream_id, error_code=0)
-            self.assertEqual(h3_transfer(quic_client, h3_server), [])
+            self.assertEqual(
+                h3_transfer(quic_client, h3_server),
+                [ResetReceived(error_code=0, stream_id=stream_id)],
+            )
 
             # The stream is no longer tracked.
             self.assertNotIn(stream_id, h3_server._stream)

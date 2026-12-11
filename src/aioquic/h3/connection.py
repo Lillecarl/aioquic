@@ -454,11 +454,13 @@ class H3Stream:
 
     def is_known_to_app(self) -> bool:
         """
-        Whether the application has sent or received headers on the stream.
+        Whether the application has sent or received headers on the stream, or
+        knows it as a WebTransport stream.
         """
         return (
             self.headers_recv_state != HeadersState.INITIAL
             or self.headers_send_state != HeadersState.INITIAL
+            or self.session_id is not None
         )
 
 
@@ -1547,7 +1549,11 @@ class H3Connection:
         if stream is None:
             self._check_stream_creation(stream_id)
         else:
-            if not stream.sending_ended and stream.is_known_to_app():
+            # HTTP/3 never sends on a WebTransport stream, so its sending_ended
+            # says nothing of the application's half. QUIC reports a stop once.
+            if stream.session_id is not None or (
+                not stream.sending_ended and stream.is_known_to_app()
+            ):
                 http_events.append(
                     StopReceived(error_code=event.error_code, stream_id=stream_id)
                 )
